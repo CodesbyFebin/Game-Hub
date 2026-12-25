@@ -5,3 +5,15 @@
 @media(max-width:700px){.topbar{gap:8px;padding:8px 12px}.brand{min-width:0}.brand strong{font-size:14px}.brand small{font-size:9px}.brand-logo{padding:7px}.searchbox{padding:9px}.searchbox input{width:100px}.topright .avatar{display:none}.mobilenav{display:grid}.layout{display:block;padding:10px}.sidebar{display:none;position:fixed;left:0;top:61px;width:245px;max-height:calc(100vh - 61px);overflow-y:auto;z-index:22;box-shadow:0 10px 25px #000}.sidebar.show{display:block}.hero{padding:22px;min-height:auto}.heroart{display:none}.stats{grid-template-columns:1fr 1fr}.quickgrid,.gamegrid{grid-template-columns:repeat(2,minmax(0,1fr))}.eventgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.providergrid{grid-template-columns:1fr}.social-layout{grid-template-columns:1fr}.channels{display:flex;gap:4px;overflow-x:auto;align-items:center;flex-wrap:wrap}.channels h3,.channels small,.channels .divider,.channels h4,.channels p,.channels .disabled{display:none}.channel{width:auto;padding:8px}.chatpanel{min-height:320px}.footer{display:block}.footer span{display:block;margin:5px 0}}
 @media(max-width:420px){.searchbox input{width:70px}.gamegrid,.eventgrid{grid-template-columns:1fr 1fr}.cover{height:135px}.quickgrid{grid-template-columns:1fr 1fr}.quick{padding:12px 6px;font-size:11px}.quick svg{width:18px}.eventcard{padding:8px}.eventart{height:90px}.eventcard h3{font-size:12px}.eventcard .primary{font-size:10px}.section-head{padding-top:12px}.hero h1{font-size:27px}.stats{gap:5px}.stat b{font-size:20px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+
+/* Auth and 404 screens (RC1) */
+.authpage{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 70% -10%,#13226a 0,transparent 45%),#070913}
+.authcard{width:min(430px,100%);padding:26px;display:grid;gap:10px}
+.authcard h1{font-size:30px;margin:4px 0}
+.authform{display:grid;gap:10px;margin-top:6px}
+.authfield{display:grid;gap:6px;font-size:12px;color:#c6cbed;font-weight:700}
+.authfield input{background:#0d1330;border:1px solid #3e4677;border-radius:11px;padding:11px 12px;color:white;font-size:13px;outline:none;width:100%}
+.authfield input:focus{border-color:#55c8ff}
+.autherr{background:#3a1030;border:1px solid #ff4d9d;border-radius:11px;padding:10px 12px;font-size:12px;color:#ffd0e6;margin:0}
+.authswitch{font-size:12px;color:#9aa0bc;margin:0}
+.authswitch a,.authswitch button{background:transparent;border:0;color:#7fbbff;font-weight:800;padding:0 2px;font-size:12px}

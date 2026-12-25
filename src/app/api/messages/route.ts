@@ -1,0 +1,46 @@
+import { NextRequest, NextResponse } from "next/server";
+import { requireUser } from "@/lib/auth";
+import { assertSameOrigin, errorResponse, HttpError, readJsonBody } from "@/lib/http";
+import { consumeRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
+import { RATE_LIMITS } from "@/lib/env";
+import { messageSchema } from "@/lib/validation";
+import { createMessage, listMessages } from "@/lib/user-data";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(req: NextRequest) {
+  try {
+    await requireUser();
+    const channel = req.nextUrl.searchParams.get("channel") ?? "general";
+    if (!messageSchema.shape.channel.safeParse(channel).success) {
+      throw new HttpError(400, "invalid_channel", "Unknown channel.");
+    }
+    return NextResponse.json({ messages: await listMessages(channel) }, { headers: { "Cache-Control": "no-store" } });
+  } catch (err) {
+    return errorResponse(err);
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    assertSameOrigin(req);
+    const user = await requireUser();
+    const limit = await consumeRateLimit(
+      `messages:user:${user.id}`,
+      RATE_LIMITS.messagesPerUser.limit,
+      RATE_LIMITS.messagesPerUser.windowMs
+    );
+    if (!limit.allowed) {
+      return NextResponse.json({ error: "You are sending messages too quickly.", code: "rate_limited" }, { status: 429, headers: rateLimitHeaders(limit) });
+    }
+    const parsed = messageSchema.safeParse(await readJsonBody(req, 2_048));
+    if (!parsed.success) {
+      throw new HttpError(400, "invalid_input", parsed.error.issues[0]?.message ?? "Message is invalid.");
+    }
+    const message = await createMessage(user.id, parsed.data.channel, parsed.data.body);
+    return NextResponse.json({ message }, { status: 201 });
+  } catch (err) {
+    return errorResponse(err);
+  }
+}

@@ -12,3 +12,8 @@ coverage/
 *.tsbuildinfo
 .DS_Store
 .vercel/
+
+# local database files
+prisma/*.db
+prisma/*.db-journal
+.env.local
