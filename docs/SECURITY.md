@@ -95,3 +95,26 @@ with user id, IP and time. Writes are best-effort and never block the request.
 ## Reporting
 
 Security issues: open a private advisory on the repository (GitHub → Security → Report a vulnerability).
+
+## Additions in RC2–RC6
+
+- **Voice input** (`POST /api/ai/transcribe`): session required, per-user rate limit
+  (8 per 5 min), body cap `AI_MAX_AUDIO_BYTES` (1.5 MB), 30 s timeout, `maxRetries: 0`.
+  The audio clip is sent to Sarvam and is not written to the database or disk.
+- **Account export / deletion**: `GET /api/account` returns the signed-in user's own rows;
+  `DELETE /api/account` requires `{"confirm":"DELETE"}` and deletes the user (all child
+  rows cascade). Both require a session; the delete also checks Origin.
+- **Chat stream** (`GET /api/messages/stream`): SSE, session required, read-only, closes
+  after 55 s and lets the browser reconnect. Messages are still written only through the
+  rate-limited, moderated `POST /api/messages`.
+- **Moderation**: server-side blocklist + whitespace/control-character cleanup before a
+  message is stored (`src/lib/moderation.ts`). A starter filter, not a moderation service.
+- **Matchmaking**: joining the queue requires a session and a per-user rate limit; a user
+  can only be in one queue entry at a time; stale entries expire after 5 minutes.
+- **Points and receipts**: points are awarded server-side only, once per idempotency key.
+  Receipts are HMAC-SHA256 signed with `RECEIPT_SECRET` (set it in production; without it
+  production issues receipts unsigned and logs an error). Points have no cash value.
+- **PWA service worker** never caches `/api/*` responses and is only served from the
+  same origin.
+
+Still not set: a Content-Security-Policy header. Add one with nonces before a public launch.

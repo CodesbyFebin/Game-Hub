@@ -2,27 +2,39 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Gamepad2, Gift, Server, Trophy, CalendarDays, Radio, ShoppingCart, Plug, Bot,
   Search, ChevronRight, Sparkles, Send, X, Coins, Star, Heart, CheckCircle2,
-  Headphones, Zap, Filter, Clock, Volume2, ShieldAlert, Menu, LogOut
+  Headphones, Zap, Filter, Clock, Volume2, ShieldAlert, Menu, LogOut, Mic, Square,
+  Download, Trash2
 } from "lucide-react";
 import { PAGES, screenFromPath } from "@/lib/pages";
 import {
-  GAMES, CATEGORIES, LOW_RAM_BUDGETS, filterGames, getEvents, isEventToday,
+  GAMES, CATEGORIES, filterGames, getEvents, isEventToday,
   isEventUpcoming, formatEventWhen, type Game
 } from "@/lib/catalog";
 import { APP_VERSION, BUILD_STAMP } from "@/lib/build-info";
+import {
+  DEFAULT_PROFILE, GPU_LABELS, GPU_TIERS, RAM_OPTIONS, STORAGE_OPTIONS,
+  assessGame, parseHardwareProfile, type HardwareProfile
+} from "@/lib/compatibility";
+import { AI_LANGUAGES, type AiLanguage } from "@/lib/ai-options";
+import { PROVIDERS as PROVIDER_LIST } from "@/lib/providers";
 
 type SessionUser = { id: string; name: string; email: string; role: string };
 type ChatMsg = { id: string; channel: string; user: string; text: string; createdAt: string };
 type AiMessage = { role: "user" | "assistant"; content: string };
 type ApiError = Error & { status?: number };
+type RewardsPayload = {
+  balance: number;
+  entries: { id: string; delta: number; reason: string; createdAt: string }[];
+  receipts: { receiptId: string; achievement: string; points: number; issuedAt: string; signature: string }[];
+};
+type MatchState = { status: "queued" | "matched"; opponent?: string; gameTitle?: string; waiting?: number };
 
 const CHANNELS = ["general", "game-chat", "clips-and-highlights", "builds-and-loadouts", "lfg-party"];
 const PEOPLE = ["CyberVex", "LunaPixel", "RogueZen", "PixelDrift", "EchoMira"];
-const PROVIDERS = ["Steam", "Epic Games", "GOG", "Xbox", "PlayStation", "EA", "Ubisoft", "Riot", "Battle.net", "Roblox", "Minecraft", "Twitch", "YouTube", "Discord"];
 const TABS = ["Today", "Upcoming", "My Events"];
 
 async function api<T>(path: string, body?: unknown): Promise<T> {
@@ -52,7 +64,7 @@ function Head({ kicker, title, sub }: { kicker: string; title: string; sub: stri
   );
 }
 
-function GameCover({ game, onOpen, onFav, favorite }: { game: Game; onOpen: () => void; onFav: () => void; favorite: boolean }) {
+function GameCover({ game, onOpen, onFav, favorite, note }: { game: Game; onOpen: () => void; onFav: () => void; favorite: boolean; note?: string }) {
   return (
     <article className="gamecard">
       <button className={"cover palette" + game.palette} onClick={onOpen} aria-label={"Details for " + game.title}>
@@ -64,6 +76,7 @@ function GameCover({ game, onOpen, onFav, favorite }: { game: Game; onOpen: () =
         <div>
           <strong>{game.title}</strong>
           <small>{game.source} · {game.category} · {game.minRamGb} GB RAM</small>
+          {note && <small className="muted">{note}</small>}
         </div>
         <button className={favorite ? "iconbtn heart selected" : "iconbtn heart"} onClick={onFav} aria-label={favorite ? "Remove from wishlist" : "Add to wishlist"} aria-pressed={favorite}>
           <Heart size={18} fill={favorite ? "currentColor" : "none"} />
@@ -75,13 +88,13 @@ function GameCover({ game, onOpen, onFav, favorite }: { game: Game; onOpen: () =
 
 export default function GameHubApp() {
   const pathname = usePathname();
+  const router = useRouter();
   const screen = screenFromPath(pathname ?? "/home") ?? "home";
 
   const [now, setNow] = useState<Date | null>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [query, setQuery] = useState("");
   const [genre, setGenre] = useState("All");
-  const [ramBudget, setRamBudget] = useState<number>(4);
   const [favs, setFavs] = useState<number[]>([]);
   const [detail, setDetail] = useState<Game | null>(null);
   const [tab, setTab] = useState("Today");
@@ -95,6 +108,15 @@ export default function GameHubApp() {
   const [aiMessages, setAiMessages] = useState<AiMessage[]>([{ role: "assistant", content: "Welcome to GameHub AI. Ask me for game tips, build ideas or challenge strategies." }]);
   const [menu, setMenu] = useState(false);
   const [notice, setNotice] = useState("");
+  const [library, setLibrary] = useState<number[]>([]);
+  const [rewards, setRewards] = useState<RewardsPayload | null>(null);
+  const [hw, setHw] = useState<HardwareProfile>(DEFAULT_PROFILE);
+  const [aiLanguage, setAiLanguage] = useState<AiLanguage>("en-IN");
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [match, setMatch] = useState<MatchState | null>(null);
+  const [matchBusy, setMatchBusy] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const lastFocusRef = useRef<Element | null>(null);
 
@@ -115,15 +137,19 @@ export default function GameHubApp() {
         if (cancelled) return;
         setUser(me.user);
         if (me.user) {
-          const [w, c, r] = await Promise.all([
+          const [w, c, r, lib, rw] = await Promise.all([
             api<{ gameIds: number[] }>("/api/wishlist"),
             api<{ gameIds: number[] }>("/api/cart"),
-            api<{ eventIds: string[] }>("/api/rsvps")
+            api<{ eventIds: string[] }>("/api/rsvps"),
+            api<{ gameIds: number[] }>("/api/library"),
+            api<RewardsPayload>("/api/rewards")
           ]);
           if (cancelled) return;
           setFavs(w.gameIds ?? []);
           setCart(c.gameIds ?? []);
           setJoined(r.eventIds ?? []);
+          setLibrary(lib.gameIds ?? []);
+          setRewards(rw);
         }
       } catch {
         if (!cancelled) setUser(null);
@@ -132,15 +158,51 @@ export default function GameHubApp() {
     return () => { cancelled = true; };
   }, []);
 
-  // Chat history for the selected channel (messages are cleared on sign-out).
+  // Hardware profile saved on this device (LowRAM mode / compatibility estimates).
   useEffect(() => {
-    if (!user) return;
+    try {
+      const saved = parseHardwareProfile(JSON.parse(window.localStorage.getItem("gamehub.hardware") ?? "null"));
+      if (saved) window.setTimeout(() => setHw(saved), 0);
+    } catch { /* corrupt or unavailable storage: keep defaults */ }
+  }, []);
+
+  // Chat history + live updates for the selected channel (SSE backed by the database).
+  // Only connect while the Connect screen is open, so other screens do not hold a stream.
+  useEffect(() => {
+    if (!user || screen !== "social") return;
     let cancelled = false;
     api<{ messages: ChatMsg[] }>("/api/messages?channel=" + encodeURIComponent(channel))
       .then((p) => { if (!cancelled) setMessages(p.messages ?? []); })
       .catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [user, channel]);
+    if (typeof EventSource === "undefined") return () => { cancelled = true; };
+    const source = new EventSource("/api/messages/stream?channel=" + encodeURIComponent(channel));
+    source.addEventListener("message", (event) => {
+      try {
+        const incoming = JSON.parse((event as MessageEvent).data) as ChatMsg;
+        setMessages((current) => (current.some((m) => m.id === incoming.id) ? current : [...current, incoming]));
+      } catch { /* ignore malformed event */ }
+    });
+    return () => { cancelled = true; source.close(); };
+  }, [user, channel, screen]);
+
+  // While queued, ask the server every few seconds whether an opponent arrived.
+  useEffect(() => {
+    if (!user || match?.status !== "queued") return;
+    const timer = window.setInterval(async () => {
+      try {
+        const state = await api<{ queued: { gameId: number } | null; match: { opponent: string; gameId: number } | null; waiting: number }>("/api/matchmaking");
+        if (state.match) {
+          setMatch({ status: "matched", opponent: state.match.opponent });
+          try { setRewards(await api<RewardsPayload>("/api/rewards")); } catch { /* keep previous */ }
+        } else if (!state.queued) {
+          setMatch(null);
+        } else {
+          setMatch((m) => (m ? { ...m, waiting: state.waiting } : m));
+        }
+      } catch { /* keep polling */ }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [user, match?.status]);
 
   // Dialog accessibility: focus on open, trap Tab, Esc to close, restore focus.
   useEffect(() => {
@@ -175,10 +237,12 @@ export default function GameHubApp() {
       query,
       category: genre,
       freeOnly: screen === "discover",
-      maxRamGb: screen === "lowram" ? ramBudget : undefined
+      maxRamGb: screen === "lowram" ? hw.ramGb : undefined
     }),
-    [query, genre, screen, ramBudget]
+    [query, genre, screen, hw.ramGb]
   );
+
+  const compat = useMemo(() => Object.fromEntries(GAMES.map((g) => [g.id, assessGame(g, hw)])), [hw]);
 
   const events = useMemo(() => (now ? getEvents(now) : []), [now]);
 
@@ -285,7 +349,11 @@ export default function GameHubApp() {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next.filter((m) => m.role === "user" || m.role === "assistant").slice(-12) })
+        body: JSON.stringify({
+          messages: next.filter((m) => m.role === "user" || m.role === "assistant").slice(-12),
+          language: aiLanguage,
+          hardware: { ramGb: hw.ramGb, gpuTier: hw.gpuTier }
+        })
       });
       const payload = await res.json().catch(() => ({}));
       if (res.status === 401) {
@@ -309,7 +377,125 @@ export default function GameHubApp() {
     setCart([]);
     setJoined([]);
     setMessages([]);
+    setLibrary([]);
+    setRewards(null);
+    setMatch(null);
     say("Signed out.");
+  }
+
+  async function toggleLibrary(id: number) {
+    if (!user) { say("Sign in to save games to your library."); return; }
+    const before = library;
+    setLibrary((a) => (a.includes(id) ? a.filter((x) => x !== id) : [...a, id]));
+    try {
+      const p = await api<{ gameIds: number[] }>("/api/library", { gameId: id });
+      setLibrary(p.gameIds);
+    } catch (err) {
+      setLibrary(before);
+      say(err instanceof Error ? err.message : "Could not update library.");
+    }
+  }
+
+  function updateHw(next: Partial<HardwareProfile>) {
+    const merged = { ...hw, ...next };
+    setHw(merged);
+    try { window.localStorage.setItem("gamehub.hardware", JSON.stringify(merged)); } catch { /* storage unavailable */ }
+  }
+
+  async function refreshRewards() {
+    try { setRewards(await api<RewardsPayload>("/api/rewards")); } catch { /* keep previous */ }
+  }
+
+  async function toggleRecording() {
+    if (recording) { recorderRef.current?.stop(); return; }
+    if (transcribing) return;
+    if (!user) { say("Sign in to use voice input."); return; }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      say("Voice input is not supported in this browser.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        if (blob.size === 0) return;
+        if (blob.size > 1_500_000) { say("Clip is too long. Keep it under about 30 seconds."); return; }
+        const mimeType = recorder.mimeType.startsWith("audio/mp4") ? "audio/mp4" : "audio/webm";
+        setTranscribing(true);
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(new Error("Could not read the recording."));
+            reader.readAsDataURL(blob);
+          });
+          const payload = await api<{ transcript: string }>("/api/ai/transcribe", { audioBase64: dataUrl, mimeType, language: aiLanguage });
+          setAiInput((current) => (current ? current + " " : "") + payload.transcript);
+        } catch (err) {
+          say(err instanceof Error ? err.message : "Voice input failed.");
+        } finally {
+          setTranscribing(false);
+        }
+      };
+      recorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch {
+      say("Microphone permission was denied.");
+    }
+  }
+
+  async function findMatch(gameId: number) {
+    if (!user) { say("Sign in to find a match."); return; }
+    setMatchBusy(true);
+    try {
+      const p = await api<{ status: string; match?: { opponent: string }; game?: { title: string }; waiting?: number }>("/api/matchmaking", { gameId, action: "join" });
+      if (p.status === "matched" && p.match) {
+        setMatch({ status: "matched", opponent: p.match.opponent, gameTitle: p.game?.title });
+        await refreshRewards();
+      } else {
+        setMatch({ status: "queued", gameTitle: p.game?.title, waiting: p.waiting ?? 0 });
+      }
+    } catch (err) {
+      say(err instanceof Error ? err.message : "Matchmaking failed.");
+    } finally {
+      setMatchBusy(false);
+    }
+  }
+
+  async function cancelMatch() {
+    try {
+      await api("/api/matchmaking", { gameId: 1, action: "leave" });
+    } catch { /* nothing queued */ }
+    setMatch(null);
+  }
+
+  async function deleteAccount() {
+    if (!user) return;
+    if (!window.confirm("Delete your GameHub account and all saved data? This cannot be undone.")) return;
+    try {
+      const res = await fetch("/api/account", {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: "DELETE" })
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload.error || "Could not delete the account.");
+      }
+      setUser(null);
+      setFavs([]); setCart([]); setJoined([]); setMessages([]); setLibrary([]); setRewards(null); setMatch(null);
+      router.push("/home");
+      router.refresh();
+    } catch (err) {
+      say(err instanceof Error ? err.message : "Could not delete the account.");
+    }
   }
 
   const isLibrary = ["library", "library-all", "lowram", "discover"].includes(screen);
@@ -421,12 +607,26 @@ export default function GameHubApp() {
             <>
               <Head kicker={screen === "discover" ? "GAME DISCOVERY" : screen === "lowram" ? "LOW-RESOURCE MODE" : "ONE LIBRARY · MANY PLATFORMS"} title={libraryTitle} sub={librarySub} />
               {screen === "lowram" && (
-                <div className="filterbar" role="group" aria-label="RAM budget">
-                  <Zap size={18} />
-                  {LOW_RAM_BUDGETS.map((gb) => (
-                    <button key={gb} className={ramBudget === gb ? "pill active" : "pill"} aria-pressed={ramBudget === gb} onClick={() => setRamBudget(gb)}>{gb} GB RAM</button>
-                  ))}
-                </div>
+                <>
+                  <div className="filterbar" role="group" aria-label="RAM budget">
+                    <Zap size={18} />
+                    {RAM_OPTIONS.map((gb) => (
+                      <button key={gb} className={hw.ramGb === gb ? "pill active" : "pill"} aria-pressed={hw.ramGb === gb} onClick={() => updateHw({ ramGb: gb })}>{gb} GB RAM</button>
+                    ))}
+                  </div>
+                  <div className="filterbar" role="group" aria-label="Free storage">
+                    <Filter size={18} />
+                    {STORAGE_OPTIONS.map((gb) => (
+                      <button key={gb} className={hw.freeStorageGb === gb ? "pill active" : "pill"} aria-pressed={hw.freeStorageGb === gb} onClick={() => updateHw({ freeStorageGb: gb })}>{gb} GB free</button>
+                    ))}
+                  </div>
+                  <div className="filterbar" role="group" aria-label="GPU tier">
+                    <Sparkles size={18} />
+                    {GPU_TIERS.map((tier) => (
+                      <button key={tier} className={hw.gpuTier === tier ? "pill active" : "pill"} aria-pressed={hw.gpuTier === tier} onClick={() => updateHw({ gpuTier: tier })}>{GPU_LABELS[tier]}</button>
+                    ))}
+                  </div>
+                </>
               )}
               <div className="filterbar">
                 <Filter size={18} />
@@ -440,13 +640,20 @@ export default function GameHubApp() {
               </div>
               <div className="gamegrid">
                 {games.map((g) => (
-                  <GameCover key={g.id} game={g} favorite={favs.includes(g.id)} onFav={() => toggleFav(g.id)} onOpen={() => setDetail(g)} />
+                  <GameCover
+                    key={g.id}
+                    game={g}
+                    favorite={favs.includes(g.id)}
+                    onFav={() => toggleFav(g.id)}
+                    onOpen={() => setDetail(g)}
+                    note={screen === "lowram" ? compat[g.id]?.label : library.includes(g.id) ? "In your library" : undefined}
+                  />
                 ))}
               </div>
               {games.length === 0 && (
                 <div className="panel empty">
                   No games match your filters.
-                  <button onClick={() => { setGenre("All"); setQuery(""); if (screen === "lowram") setRamBudget(4); }}>Clear filters</button>
+                  <button onClick={() => { setGenre("All"); setQuery(""); if (screen === "lowram") updateHw({ ramGb: 4 }); }}>Clear filters</button>
                 </div>
               )}
             </>
@@ -489,6 +696,27 @@ export default function GameHubApp() {
                   {tab === "My Events" ? "No RSVPs yet. Choose an event to join." : "No events in this view."}
                 </div>
               )}
+              {screen === "arena" && (
+                <section className="panel info" aria-live="polite">
+                  <Trophy size={20} />
+                  <div>
+                    <b>Quick match</b>
+                    <p className="muted">
+                      {match?.status === "matched"
+                        ? "Matched with " + match.opponent + (match.gameTitle ? " for " + match.gameTitle : "") + ". Say hello in GameHub Connect."
+                        : match?.status === "queued"
+                          ? "Searching for an opponent" + (match.gameTitle ? " in " + match.gameTitle : "") + "… " + (match.waiting ?? 0) + " waiting."
+                          : "Pick a game and get paired with another signed-in player."}
+                    </p>
+                    <div className="filterbar">
+                      {GAMES.slice(0, 4).map((g) => (
+                        <button key={g.id} className="pill" disabled={matchBusy || (match?.status === "queued" && match.gameTitle === g.title)} onClick={() => findMatch(g.id)}>{g.title}</button>
+                      ))}
+                      {match?.status === "queued" && <button className="outline" onClick={cancelMatch}>Cancel search</button>}
+                    </div>
+                  </div>
+                </section>
+              )}
               <section className="panel info">
                 <ShieldAlert size={20} /> Results, scores, GH Coins and prizes require authorized organizer data, player verification and a server-side rewards ledger.
               </section>
@@ -497,7 +725,7 @@ export default function GameHubApp() {
 
           {screen === "social" && (
             <>
-              <Head kicker="GAMEHUB CONNECT · SIGNED-IN CHAT" title="Play together. Stay connected." sub="Messages in these channels are saved to the database and require an account. Voice rooms arrive in RC4." />
+              <Head kicker="GAMEHUB CONNECT · SIGNED-IN CHAT" title="Play together. Stay connected." sub="Messages in these channels are saved to the database, require an account and update live. Voice rooms need a WebRTC provider and stay disabled." />
               <div className="social-layout">
                 <section className="panel channels">
                   <h3>NIGHT RAIDERS <Badge>DEMO</Badge></h3>
@@ -511,7 +739,7 @@ export default function GameHubApp() {
                   <button disabled title="LiveKit token service is not configured" className="outline disabled"><Headphones size={16} /> Connect Voice</button>
                 </section>
                 <section className="panel chatpanel">
-                  <h3># {channel} <Badge>{user ? "SAVED" : "SIGN IN TO CHAT"}</Badge></h3>
+                  <h3># {channel} <Badge>{user ? "LIVE" : "SIGN IN TO CHAT"}</Badge></h3>
                   <div className="chathistory">
                     {messages.map((m) => (
                       <div className="chatmsg" key={m.id}>
@@ -610,10 +838,10 @@ export default function GameHubApp() {
             <>
               <Head kicker="ACCOUNTS · PROVIDER ADAPTERS" title="Provider Integrations" sub="Only official, authorized provider APIs may be connected. No accounts are currently linked." />
               <div className="providergrid">
-                {PROVIDERS.map((p) => (
-                  <article className="panel provider" key={p}>
+                {PROVIDER_LIST.map((p) => (
+                  <article className="panel provider" key={p.id}>
                     <span className="providericon"><Plug size={25} /></span>
-                    <div><b>{p}</b><small>Not configured</small></div>
+                    <div><b>{p.name}</b><small>{p.note}</small></div>
                     <button disabled className="pill disabled" title="OAuth configuration and provider approval required">Connect</button>
                   </article>
                 ))}
@@ -641,22 +869,62 @@ export default function GameHubApp() {
                   ))}
                   {aiBusy && <div className="bubble assistant">Thinking…</div>}
                 </div>
+                <div className="filterbar" role="group" aria-label="Reply language">
+                  {AI_LANGUAGES.map((l) => (
+                    <button key={l.code} type="button" className={aiLanguage === l.code ? "pill active" : "pill"} aria-pressed={aiLanguage === l.code} onClick={() => setAiLanguage(l.code)}>{l.label}</button>
+                  ))}
+                </div>
                 <form className="aiform" onSubmit={askAI}>
                   <input aria-label="Ask GameHub AI" placeholder={user ? "Ask about a game, build, or challenge…" : "Sign in to ask GameHub AI"} value={aiInput} maxLength={2000} onChange={(e) => setAiInput(e.target.value)} />
+                  <button type="button" className="iconbtn" onClick={toggleRecording} aria-label={recording ? "Stop recording" : "Ask by voice"} aria-pressed={recording} disabled={transcribing || !user} title="Ask by voice">
+                    {recording ? <Square size={16} /> : <Mic size={16} />}
+                  </button>
                   <button type="submit" disabled={aiBusy || !aiInput.trim()} className="primary">Send <Send size={17} /></button>
                 </form>
-                <small className="muted">{user ? "Requests are rate limited and counted against a daily token budget." : "Sign in to use the AI assistant."}</small>
+                <small className="muted">
+                  {transcribing
+                    ? "Transcribing your clip…"
+                    : recording
+                      ? "Recording… tap the square to stop."
+                      : user
+                        ? "Requests are rate limited and counted against a daily token budget. Voice clips are transcribed and not stored."
+                        : "Sign in to use the AI assistant."}
+                </small>
               </div>
+              <section className="panel info">
+                <ShieldAlert size={20} />
+                <div>
+                  <b>Your data</b>
+                  <p className="muted">Export everything saved to your account, or delete the account and all of its data.</p>
+                  <div className="filterbar">
+                    {user ? (
+                      <a className="pill" href="/api/account" download>Export my data <Download size={14} /></a>
+                    ) : (
+                      <button className="pill" disabled>Export my data <Download size={14} /></button>
+                    )}
+                    <button className="pill" onClick={deleteAccount} disabled={!user}>Delete my account <Trash2 size={14} /></button>
+                  </div>
+                </div>
+              </section>
             </>
           )}
         </main>
 
         <aside className="rightbar">
           <section className="panel rail">
-            <h3><Gift /> Today’s Rewards</h3>
-            <p className="muted">Demo reward examples</p>
-            <div className="rewardrow"><span>🪙<b>GH 2,000</b></span><span>✨<b>AI 500</b></span><span>💎<b>1,000</b></span></div>
-            <button disabled className="primary disabled" title="Rewards require server-side verification">Claim rewards · unavailable</button>
+            <h3><Gift /> Your rewards</h3>
+            {user ? (
+              <>
+                <p className="muted">Points from the server ledger. No cash value.</p>
+                <div className="rank"><span>Balance</span><b>{rewards?.balance ?? 0} pts</b></div>
+                {(rewards?.entries ?? []).slice(0, 3).map((e) => (
+                  <div className="rank" key={e.id}><span>{e.reason.replace(/-/g, " ")}</span><b>+{e.delta}</b></div>
+                ))}
+                {(rewards?.entries.length ?? 0) === 0 && <small className="muted">RSVP to an event, send a message or find a match to earn points.</small>}
+              </>
+            ) : (
+              <p className="muted">Sign in to earn verifiable points for events, chat and matches.</p>
+            )}
           </section>
           <section className="panel rail">
             <h3><Trophy /> Leaderboard</h3>
@@ -695,9 +963,15 @@ export default function GameHubApp() {
             <p>{detail.tagline}</p>
             <p className="muted">{detail.source} · {detail.category} · Demo listing; game ownership is not verified.</p>
             <p className="muted">Demo compatibility estimate: {detail.minRamGb} GB RAM · about {detail.sizeGb} GB storage.</p>
-            <button className="primary" onClick={() => toggleFav(detail.id)} aria-pressed={favs.includes(detail.id)}>
-              {favs.includes(detail.id) ? "Remove from wishlist" : "Add to wishlist"} <Heart size={16} />
-            </button>
+            <p className="muted">For your device: {compat[detail.id]?.label} — {compat[detail.id]?.note}</p>
+            <div className="filterbar">
+              <button className="primary" onClick={() => toggleFav(detail.id)} aria-pressed={favs.includes(detail.id)}>
+                {favs.includes(detail.id) ? "Remove from wishlist" : "Add to wishlist"} <Heart size={16} />
+              </button>
+              <button className="outline" onClick={() => toggleLibrary(detail.id)} aria-pressed={library.includes(detail.id)}>
+                {library.includes(detail.id) ? "Remove from my library" : "Add to my library"}
+              </button>
+            </div>
           </div>
         </div>
       )}

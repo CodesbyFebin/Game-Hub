@@ -5,6 +5,8 @@ import { consumeRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import { RATE_LIMITS } from "@/lib/env";
 import { messageSchema } from "@/lib/validation";
 import { createMessage, listMessages } from "@/lib/user-data";
+import { screenMessage } from "@/lib/moderation";
+import { POINTS, safeAward } from "@/lib/rewards";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,7 +40,15 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) {
       throw new HttpError(400, "invalid_input", parsed.error.issues[0]?.message ?? "Message is invalid.");
     }
-    const message = await createMessage(user.id, parsed.data.channel, parsed.data.body);
+    const screened = screenMessage(parsed.data.body);
+    if (!screened.ok) throw new HttpError(400, "message_blocked", screened.reason);
+    const message = await createMessage(user.id, parsed.data.channel, screened.text);
+    await safeAward(user.id, {
+      achievement: "first-message",
+      points: POINTS.firstMessage,
+      idempotencyKey: `first-message:${user.id}`,
+      refId: message.id
+    });
     return NextResponse.json({ message }, { status: 201 });
   } catch (err) {
     return errorResponse(err);

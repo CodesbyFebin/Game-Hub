@@ -17,7 +17,9 @@ export const AI_LIMITS = {
   get dailyRequestsPerUser() { return int("AI_DAILY_REQUESTS_PER_USER", 40, 1, 100_000); },
   get dailyTokensGlobal() { return int("AI_DAILY_TOKENS_GLOBAL", 500_000, 100, 1_000_000_000); },
   get maxMessages() { return 12; },
-  get maxMessageChars() { return 2_000; }
+  get maxMessageChars() { return 2_000; },
+  get maxAudioBytes() { return int("AI_MAX_AUDIO_BYTES", 1_500_000, 10_000, 4_000_000); },
+  get transcribeTimeoutMs() { return int("AI_TRANSCRIBE_TIMEOUT_MS", 30_000, 1_000, 60_000); }
 };
 
 export const RATE_LIMITS = {
@@ -25,7 +27,9 @@ export const RATE_LIMITS = {
   loginPerIp: { limit: int("LOGIN_RATE_LIMIT_MAX", 10, 1, 1_000), windowMs: 15 * 60_000 },
   registerPerIp: { limit: int("REGISTER_RATE_LIMIT_MAX", 5, 1, 1_000), windowMs: 60 * 60_000 },
   writesPerUser: { limit: int("WRITE_RATE_LIMIT_MAX", 120, 1, 10_000), windowMs: 60_000 },
-  messagesPerUser: { limit: int("MESSAGE_RATE_LIMIT_MAX", 10, 1, 1_000), windowMs: 10_000 }
+  messagesPerUser: { limit: int("MESSAGE_RATE_LIMIT_MAX", 10, 1, 1_000), windowMs: 10_000 },
+  transcribePerUser: { limit: int("TRANSCRIBE_RATE_LIMIT_MAX", 8, 1, 1_000), windowMs: 5 * 60_000 },
+  matchmakingPerUser: { limit: int("MATCHMAKING_RATE_LIMIT_MAX", 20, 1, 1_000), windowMs: 60_000 }
 };
 
 /** Only the two chat models the SDK declares are accepted; anything else falls back. */

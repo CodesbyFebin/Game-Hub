@@ -17,3 +17,7 @@
 .autherr{background:#3a1030;border:1px solid #ff4d9d;border-radius:11px;padding:10px 12px;font-size:12px;color:#ffd0e6;margin:0}
 .authswitch{font-size:12px;color:#9aa0bc;margin:0}
 .authswitch a,.authswitch button{background:transparent;border:0;color:#7fbbff;font-weight:800;padding:0 2px;font-size:12px}
+
+/* Accessibility: skip link (RC6) */
+.skiplink{position:absolute;left:-9999px;top:8px;z-index:100;background:#0358f7;color:#fff;padding:10px 14px;border-radius:10px;font-size:12px;font-weight:800}
+.skiplink:focus{left:8px}

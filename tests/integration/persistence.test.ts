@@ -17,6 +17,10 @@ type Libs = {
   password: typeof import("../../src/lib/password");
   budget: typeof import("../../src/lib/ai-budget");
   userData: typeof import("../../src/lib/user-data");
+  library: typeof import("../../src/lib/library");
+  rewards: typeof import("../../src/lib/rewards");
+  matchmaking: typeof import("../../src/lib/matchmaking");
+  receipts: typeof import("../../src/lib/receipts");
 };
 
 let lib: Libs;
@@ -24,13 +28,18 @@ let userId = "";
 
 beforeAll(async () => {
   process.env.DATABASE_URL = databaseUrl;
+  process.env.RECEIPT_SECRET = "integration-secret-1234567890";
   execSync("npx prisma db push --skip-generate", { env: { ...process.env, DATABASE_URL: databaseUrl }, stdio: "ignore" });
   lib = {
     db: (await import("../../src/lib/db")).db,
     auth: await import("../../src/lib/auth"),
     password: await import("../../src/lib/password"),
     budget: await import("../../src/lib/ai-budget"),
-    userData: await import("../../src/lib/user-data")
+    userData: await import("../../src/lib/user-data"),
+    library: await import("../../src/lib/library"),
+    rewards: await import("../../src/lib/rewards"),
+    matchmaking: await import("../../src/lib/matchmaking"),
+    receipts: await import("../../src/lib/receipts")
   };
   const user = await lib.db.user.create({
     data: { name: "Integration Tester", email: "it@example.com", passwordHash: await lib.password.hashPassword("longpassword1") }
@@ -122,5 +131,82 @@ describe("AI token ledger and budget", () => {
       replyText: "1234"
     });
     expect(totalTokens).toBe(3);
+  });
+});
+
+describe("personal library (RC2)", () => {
+  it("adds and removes catalog titles per user", async () => {
+    expect(await lib.library.toggleLibraryItem(userId, 1)).toEqual([1]);
+    expect(await lib.library.toggleLibraryItem(userId, 3)).toEqual([1, 3]);
+    expect(await lib.library.toggleLibraryItem(userId, 1)).toEqual([3]);
+    expect(await lib.library.listLibrary(userId)).toEqual([3]);
+  });
+});
+
+describe("points ledger and signed receipts (RC5)", () => {
+  it("awards once per idempotency key and issues a verifiable receipt", async () => {
+    const first = await lib.rewards.awardAchievement(userId, {
+      achievement: "event-rsvp",
+      points: 50,
+      idempotencyKey: `rsvp:${userId}:arena-daily-cup`,
+      refId: "arena-daily-cup"
+    });
+    expect(first.awarded).toBe(true);
+    expect(first.balance).toBe(50);
+    expect(first.receipt).toBeDefined();
+
+    const receipt = first.receipt!;
+    expect(lib.receipts.verifyReceipt(receipt, receipt.signature, process.env.RECEIPT_SECRET!)).toBe(true);
+    expect(lib.receipts.verifyReceipt({ ...receipt, points: 500 }, receipt.signature, process.env.RECEIPT_SECRET!)).toBe(false);
+
+    const again = await lib.rewards.awardAchievement(userId, {
+      achievement: "event-rsvp",
+      points: 50,
+      idempotencyKey: `rsvp:${userId}:arena-daily-cup`
+    });
+    expect(again.awarded).toBe(false);
+    expect(again.balance).toBe(50);
+
+    const summary = await lib.rewards.getRewards(userId);
+    expect(summary.balance).toBe(50);
+    expect(summary.entries).toHaveLength(1);
+    expect(summary.receipts).toHaveLength(1);
+    expect(summary.receipts[0].achievement).toBe("event-rsvp");
+  });
+
+  it("sums multiple awards into the balance", async () => {
+    await lib.rewards.awardAchievement(userId, { achievement: "first-message", points: 10, idempotencyKey: `first-message:${userId}` });
+    expect(await lib.rewards.getBalance(userId)).toBe(60);
+  });
+});
+
+describe("matchmaking (RC4)", () => {
+  it("queues one player, then pairs the second with them", async () => {
+    const other = await lib.db.user.create({ data: { name: "Opponent", email: "opponent@example.com", passwordHash: "x" } });
+
+    expect(await lib.matchmaking.joinQueue(userId, 2)).toEqual({ status: "queued" });
+    expect((await lib.matchmaking.getMatchmakingState(userId)).queued).toEqual({ gameId: 2 });
+    expect(await lib.matchmaking.queueCount(2)).toBe(1);
+
+    const paired = await lib.matchmaking.joinQueue(other.id, 2);
+    expect(paired.status).toBe("matched");
+    if (paired.status === "matched") {
+      expect(paired.match.opponent).toBe("Integration Tester");
+      expect(paired.match.gameId).toBe(2);
+    }
+
+    const state = await lib.matchmaking.getMatchmakingState(userId);
+    expect(state.queued).toBeNull();
+    expect(state.match?.opponent).toBe("Opponent");
+    expect(await lib.matchmaking.queueCount(2)).toBe(0);
+  });
+
+  it("does not pair players on different games and lets a player leave", async () => {
+    const third = await lib.db.user.create({ data: { name: "Third", email: "third@example.com", passwordHash: "x" } });
+    expect((await lib.matchmaking.joinQueue(userId, 4)).status).toBe("queued");
+    expect((await lib.matchmaking.joinQueue(third.id, 6)).status).toBe("queued");
+    await lib.matchmaking.leaveQueue(userId);
+    expect((await lib.matchmaking.getMatchmakingState(userId)).queued).toBeNull();
+    expect(await lib.matchmaking.queueCount(4)).toBe(0);
   });
 });
