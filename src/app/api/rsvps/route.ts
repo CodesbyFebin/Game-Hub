@@ -6,6 +6,7 @@ import { RATE_LIMITS } from "@/lib/env";
 import { rsvpSchema } from "@/lib/validation";
 import { EVENT_DEFS } from "@/lib/catalog";
 import { listEventIds, toggleRsvp } from "@/lib/user-data";
+import { POINTS, safeAward } from "@/lib/rewards";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,6 +34,14 @@ export async function POST(req: NextRequest) {
       throw new HttpError(404, "event_not_found", "That event is not in the schedule.");
     }
     const eventIds = await toggleRsvp(user.id, parsed.data.eventId);
+    if (eventIds.includes(parsed.data.eventId)) {
+      await safeAward(user.id, {
+        achievement: "event-rsvp",
+        points: POINTS.rsvp,
+        idempotencyKey: `rsvp:${user.id}:${parsed.data.eventId}`,
+        refId: parsed.data.eventId
+      });
+    }
     return NextResponse.json({ eventIds }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     return errorResponse(err);

@@ -6,12 +6,32 @@ import { consumeRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import { AI_LIMITS, RATE_LIMITS, getSarvamConfig } from "@/lib/env";
 import { chatSchema } from "@/lib/validation";
 import { checkBudget, recordAiUsage } from "@/lib/ai-budget";
+import { GAMES } from "@/lib/catalog";
+import { languageName, type AiLanguage } from "@/lib/ai-options";
+import { POINTS, safeAward } from "@/lib/rewards";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const SYSTEM_PROMPT =
-  "You are GameHub AI, a helpful, concise gaming assistant. Never imply fictional platform games, rewards, or connections are verified. Reply in the language the user writes in.";
+  "You are GameHub AI, a helpful, concise gaming assistant. Never imply fictional platform games, rewards, or connections are verified.";
+
+/** Ground the assistant in the real (demo) catalog so it does not invent titles or specs. */
+function catalogContext(): string {
+  const lines = GAMES.map(
+    (g) => `${g.title} (${g.category}, ${g.source}, ${g.free ? "free-to-play" : "paid"}, demo minimum ${g.minRamGb} GB RAM, about ${g.sizeGb} GB storage)`
+  ).join("; ");
+  return `GameHub demo catalog — 8 sample titles, not verified store listings: ${lines}.`;
+}
+
+function buildSystemPrompt(language: AiLanguage, hardware?: { ramGb: number; gpuTier: string }): string {
+  const parts = [SYSTEM_PROMPT, catalogContext()];
+  if (hardware) {
+    parts.push(`The player's device: ${hardware.ramGb} GB RAM, ${hardware.gpuTier} GPU tier. Use this for compatibility advice and say the estimate is illustrative.`);
+  }
+  parts.push(`Reply in ${languageName(language)}.`);
+  return parts.join(" ");
+}
 
 type ChatResult = {
   choices?: { message?: { content?: string } }[];
@@ -46,6 +66,7 @@ export async function POST(req: NextRequest) {
       throw new HttpError(400, "invalid_input", parsed.error.issues[0]?.message ?? "Invalid chat request.");
     }
     const messages = parsed.data.messages;
+    const systemPrompt = buildSystemPrompt(parsed.data.language ?? "en-IN", parsed.data.hardware);
 
     // 4. Provider configuration.
     const config = getSarvamConfig();
@@ -72,7 +93,7 @@ export async function POST(req: NextRequest) {
       const response = await client.chat.completions(
         {
           model: config.model,
-          messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages],
+          messages: [{ role: "system", content: systemPrompt }, ...messages],
           max_tokens: AI_LIMITS.maxOutputTokens
         },
         {
@@ -116,6 +137,12 @@ export async function POST(req: NextRequest) {
     });
 
     if (!reply) return jsonError(502, "ai_empty_response", "The AI returned no response.");
+
+    await safeAward(user.id, {
+      achievement: "first-ai-request",
+      points: POINTS.firstAiRequest,
+      idempotencyKey: `first-ai:${user.id}`
+    });
 
     return NextResponse.json(
       {

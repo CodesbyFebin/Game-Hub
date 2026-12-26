@@ -27,6 +27,10 @@ model User {
   messages    ChatMessage[]
   aiRequests  AiRequest[]
   aiUsageDays AiDailyUsage[]
+  library     LibraryItem[]
+  matchQueue  MatchQueueEntry[]
+  points      PointsEntry[]
+  receipts    AchievementReceipt[]
 }
 
 model Session {
@@ -142,4 +146,71 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+}
+
+/// A title the user has added to their own library (RC2).
+model LibraryItem {
+  id        String   @id @default(cuid())
+  userId    String
+  gameId    Int
+  source    String   @default("catalog")
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, gameId, source])
+  @@index([userId])
+}
+
+/// One waiting player per user in the matchmaking queue (RC4).
+model MatchQueueEntry {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  gameId    Int
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([gameId, createdAt])
+}
+
+/// A completed matchmaking pairing (RC4).
+model Match {
+  id        String   @id @default(cuid())
+  gameId    Int
+  playerA   String
+  playerB   String
+  createdAt DateTime @default(now())
+
+  @@index([playerA, createdAt])
+  @@index([playerB, createdAt])
+}
+
+/// Append-only points ledger; one row per award, unique per idempotency key (RC5).
+model PointsEntry {
+  id             String   @id @default(cuid())
+  userId         String
+  delta          Int
+  reason         String
+  refId          String?
+  idempotencyKey String   @unique
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+/// A signed, verifiable achievement receipt (RC5).
+model AchievementReceipt {
+  id          String   @id @default(cuid())
+  userId      String
+  achievement String
+  points      Int
+  issuedAt    DateTime @default(now())
+  signature   String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

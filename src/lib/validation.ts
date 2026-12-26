@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AI_LIMITS } from "./env";
+import { AI_LANGUAGE_CODES, SPEECH_LANGUAGES } from "./ai-options";
 
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email({ message: "Enter a valid email address." }));
 
@@ -19,6 +20,13 @@ export const loginSchema = z.object({
 });
 
 export const chatSchema = z.object({
+  language: z.enum(AI_LANGUAGE_CODES).optional(),
+  hardware: z
+    .object({
+      ramGb: z.number().int().min(1).max(512),
+      gpuTier: z.enum(["integrated", "mid", "high"])
+    })
+    .optional(),
   messages: z
     .array(
       z.object({
@@ -44,3 +52,19 @@ export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type ChatInput = z.infer<typeof chatSchema>;
 export type MessageInput = z.infer<typeof messageSchema>;
+
+export const librarySchema = z.object({ gameId: z.number().int().positive() });
+
+export const matchmakingSchema = z.object({
+  gameId: z.number().int().positive(),
+  action: z.enum(["join", "leave"])
+});
+
+export const transcribeSchema = z.object({
+  /** Base64 audio (a data URL is accepted and stripped). */
+  audioBase64: z.string().min(16).max(3_000_000),
+  mimeType: z.enum(["audio/webm", "audio/ogg", "audio/wav", "audio/mpeg", "audio/mp4", "audio/x-wav"]),
+  language: z.enum(SPEECH_LANGUAGES).optional()
+});
+
+export const deleteAccountSchema = z.object({ confirm: z.literal("DELETE") });
