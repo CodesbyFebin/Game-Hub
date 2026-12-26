@@ -315,6 +315,7 @@ export default function GameHubApp() {
       const p = await api<{ eventIds: string[] }>("/api/rsvps", { eventId });
       setJoined(p.eventIds);
       say(p.eventIds.includes(eventId) ? "RSVP saved to your account." : "RSVP removed.");
+      await refreshRewards();
     } catch (err) {
       setJoined(before);
       say(err instanceof Error ? err.message : "Could not update RSVP.");
@@ -330,6 +331,7 @@ export default function GameHubApp() {
     try {
       const p = await api<{ message: ChatMsg }>("/api/messages", { channel, body: text });
       setMessages((a) => [...a, p.message]);
+      await refreshRewards();
     } catch (err) {
       setChatInput(text);
       say(err instanceof Error ? err.message : "Message not sent.");
